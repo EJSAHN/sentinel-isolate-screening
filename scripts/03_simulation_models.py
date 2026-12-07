@@ -46,7 +46,7 @@ RES = PROJECT_ROOT / "results"
 CFG = json.loads((PROJECT_ROOT / "config.json").read_text(encoding="utf-8"))
 
 SEED = int(CFG["seed"]) + 777
-H_HIST = 20                      # historical reference panel used strictly to select sentinels
+H_HIST = 20                      # reference host panel used to select sentinels
 H_NEW = int(CFG["n_sim_hosts"])  # 200 completely unseen closely spaced breeding lines
 K_SIM = 10                       # top 5% (10 of 200 breeding lines)
 M_SIM = 3                        # 3-isolate sentinel panel
@@ -204,7 +204,7 @@ def run_controlled_link_contrast(rng: np.random.Generator, alpha_emp: float) -> 
                     y_new = expit(mu_l + th_n[None, :] + d_tr[:, None] + ih_n + s_err * z_en)
                     truth = expit(mu_l + th_n[None, :] + d_te[:, None] + ih_te).mean(axis=0)
                 else:
-                    # Exact same latent eta_ih = th + d + ih; scale Gaussian error to match exact variance ratio
+                    # Shared latent eta_ih = th + d + ih; scale Gaussian error to match variance ratio
                     base_ih_sd = float(np.sqrt(np.exp(sigma_ih ** 2) - 1.0))
                     base_err_sd = base_ih_sd * float(np.sqrt(ratio))
                     mu_h = np.exp(0.5 * (th_h[None, :] + d_tr[:, None] + ih_h))

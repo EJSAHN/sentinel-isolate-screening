@@ -12,14 +12,14 @@ Analytical components:
     Monte Carlo intervals explicitly labeled as subset-sampling precision.
   - Scale sensitivity (raw vs logit/log scores & truth) and Fisher-Information sentinel rule (InfoOpt).
   - Model-based host ranking (binomial-logit / logit-normal / log-normal) vs arithmetic averaging.
-  - Exact 2 x 2 truth-by-scoring benchmark in P. sojae (continuous mortality vs virulent proportion >=70%),
-    intermediate-efficacy Rps subset, and full Illinois metrics.
+  - Two-way scoring-by-truth benchmark in P. sojae (continuous mortality vs virulent proportion >=70%),
+    intermediate-efficacy Rps subset, and Illinois binary-only sensitivity metrics.
   - Binomial expected flip rate, Beta-Binomial MLE overdispersion, and host-adjusted ICC on 34 P. sojae pairs.
   - Split-host (7 vs 8 Rps lines, 50 splits) virulence proxy for P. sojae.
-  - Joint Oregon holdout (4 geographic regions) + 5-population sensitivity for Z. tritici cross-endpoint & virulence.
-  - Strict equal-m SingleField sampling (only fields with >= m isolates; realized_m == m verified).
-  - True LOSO SSR genomic covering in P. sojae + Partial Mantel conditioned on field/state + strict ancestry-letter holdout in B. cinerea.
-  - Blocked mixed-model variance refit (Exp + Flat + IndPlant1) for B. cinerea + replacement-free fixed-budget resampling.
+  - Joint Oregon holdout (4 geographic regions) and 5-population sensitivity for Z. tritici cross-endpoint & virulence.
+  - Equal-m single-field sampling (fields with >= m isolates; realized_m == m asserted).
+  - LOSO SSR genomic covering in P. sojae, Partial Mantel conditioned on field/state, and group-letter exclusion in B. cinerea.
+  - Sequential nested-block variance partitioning (Exp + Flat + IndPlant1) for B. cinerea and replacement-free fixed-budget resampling.
 
 All paths are relative to the project root.
 """
@@ -48,7 +48,7 @@ M_GEN = list(CFG["m_genomic_grid"])
 
 
 # ---------------------------------------------------------------------------
-# Fast exact metrics, CRN helpers, & fold-level exact sign-flip inference
+# Metrics, common random numbers helpers, and fold-level sign-flip inference
 # ---------------------------------------------------------------------------
 def _avg_ranks(x: np.ndarray) -> np.ndarray:
     n = len(x)
@@ -121,7 +121,7 @@ def mc_precision_ci(arr: np.ndarray, rng: np.random.Generator, n_boot: int = 400
 
 
 def logit_bounded(p_pct: np.ndarray, eps: float = 0.025) -> np.ndarray:
-    """Variance-stabilized logit transform for bounded [0, 100]% scores."""
+    """Regularized logit transform for bounded [0, 100]% scores."""
     p = np.clip(p_pct / 100.0, 0.0, 1.0)
     p_s = (p + eps) / (1.0 + 2.0 * eps)
     return np.log(p_s / (1.0 - p_s))
@@ -152,10 +152,10 @@ def variance_decomp_4way_exact(df_rep: pd.DataFrame, val_col: str, block_cols: l
     """Unbiased 4-way variance partitioning using weighted cell-size ANOVA (and optional block removal)."""
     sub = df_rep.dropna(subset=[val_col]).copy()
     if block_cols:
- # Exact Caseys et al. nested block decomposition:
- # Exp + Flat are crossed with Host, whereas IndPlant1 = Host-Exp-IndPlant is nested inside Host x Exp
- # Separating non-host blocks (Exp, Flat) BEFORE Host, and nested IndPlant1 AFTER Host preserves
- # true between-host variance while removing all within-host individual-plant and flat variation.
+        # Caseys et al. nested block decomposition:
+        # Exp + Flat are crossed with Host; IndPlant1 = Host-Exp-IndPlant is nested inside Host x Exp.
+        # Projecting non-host blocks before Host and nested IndPlant1 after Host preserves
+        # between-host sums of squares while removing flat and within-host individual-plant variation.
         y = sub[val_col].to_numpy(dtype=float)
         y_c = y - float(y.mean())
         cell_codes = pd.factorize(sub["isolate_id"].astype(str) + "||" + sub["host_id"].astype(str))[0]
@@ -176,7 +176,7 @@ def variance_decomp_4way_exact(df_rep: pd.DataFrame, val_col: str, block_cols: l
                     r -= means[gc]
             return r
 
- # Exact orthogonal sequential SS decomposition (sums to ss_tot identically)
+        # Orthogonal sequential sum-of-squares decomposition (sums to ss_tot)
         r_ef = residualize(y_c, ef_codes)
         r_efh = residualize(y_c, ef_codes + [host_codes])
         r_blk = residualize(y_c, ef_codes + [host_codes] + ind_codes)
@@ -195,7 +195,7 @@ def variance_decomp_4way_exact(df_rep: pd.DataFrame, val_col: str, block_cols: l
         n_cells = int(cell_codes.max()) + 1
         I_n = int(iso_codes.max()) + 1
         H_n = int(host_codes.max()) + 1
- # Exact non-redundant df for blocks: Flat nests Exp, IndPlant1 nests Host x Exp
+        # Non-redundant degrees of freedom for nested block factors
         n_flat = int(pd.factorize(sub["flat_full"].astype(str))[0].max()) + 1 if "flat_full" in block_cols else 1
         n_exp = int(pd.factorize(sub["exp"].astype(str))[0].max()) + 1 if "exp" in block_cols else 1
         n_ind = int(ind_codes[0].max()) + 1 if ind_codes else 0
@@ -224,7 +224,7 @@ def variance_decomp_4way_exact(df_rep: pd.DataFrame, val_col: str, block_cols: l
             "leaf_to_ih_var_ratio": round(ratio, 3) if not np.isnan(ratio) else np.nan,
         }
 
- # Exact weighted unbalanced 2-way ANOVA (never inflates MS_IH under unequal cell sizes)
+    # Weighted unbalanced two-way ANOVA (avoids inflating MS_IH under unequal cell sizes)
     y = sub[val_col].to_numpy(dtype=float)
     y_c = y - y.mean()
     cell_codes = pd.factorize(sub["isolate_id"].astype(str) + "||" + sub["host_id"].astype(str))[0]
@@ -232,13 +232,13 @@ def variance_decomp_4way_exact(df_rep: pd.DataFrame, val_col: str, block_cols: l
     host_codes = pd.factorize(sub["host_id"].astype(str))[0]
     I_n, H_n, n_cells = int(iso_codes.max()) + 1, int(host_codes.max()) + 1, int(cell_codes.max()) + 1
 
- # Exact cell means
+    # Cell means
     cell_cnts = np.bincount(cell_codes)
     cell_means = np.bincount(cell_codes, weights=y_c) / np.clip(cell_cnts, 1, None)
     r_full = y_c - cell_means[cell_codes]
     ss_res = float(np.dot(r_full, r_full))
 
- # Exact additive Host + Isolate fit via alternating projections on observation vector (exact weighted LS)
+    # Additive Host + Isolate fit via alternating weighted projections
     r_add = y_c.copy()
     for _ in range(30):
         for gc in (iso_codes, host_codes):
@@ -246,7 +246,7 @@ def variance_decomp_4way_exact(df_rep: pd.DataFrame, val_col: str, block_cols: l
             means = np.bincount(gc, weights=r_add) / np.clip(cnts, 1, None)
             r_add -= means[gc]
     ss_ih = max(float(np.dot(r_add, r_add) - ss_res), 0.0)
- # Exact Type-III Host and Isolate conditional SS
+    # Conditional Type-III Host and Isolate sums of squares
     r_h_only = y_c - (np.bincount(host_codes, weights=y_c) / np.bincount(host_codes))[host_codes]
     r_i_only = y_c - (np.bincount(iso_codes, weights=y_c) / np.bincount(iso_codes))[iso_codes]
     ss_tot = float(np.dot(y_c, y_c))
@@ -260,7 +260,7 @@ def variance_decomp_4way_exact(df_rep: pd.DataFrame, val_col: str, block_cols: l
     df_ih = max(n_cells - I_n - H_n + 1, 1)
     ms_leaf = ss_res / df_res
     ms_ih = ss_ih / df_ih
- # Exact expected coefficient k0 for unbalanced 2-way interaction MS: harmonic mean is conservative & close to exact k0
+    # Harmonic mean cell count for unbalanced two-way interaction variance component
     n_harm = float(len(cell_cnts) / np.sum(1.0 / np.clip(cell_cnts, 1, None)))
     var_ih_raw = (ms_ih - ms_leaf) / max(n_harm, 1e-9)
     f_ih = ms_ih / max(ms_leaf, 1e-12)
@@ -321,7 +321,7 @@ def select_info_opt(train_mat: np.ndarray, m: int, k: int, bounded_pct: bool) ->
         hm_c = hm - hm.mean()
         var_hm = float(np.dot(hm_c, hm_c)) + 1e-12
         slopes = ((train_mat - train_mat.mean(axis=1, keepdims=True)) @ hm_c) / var_hm
- # Predictability / information = slope^2 / residual_mse (exact linear-model Fisher info)
+        # Predictability / information = slope^2 / residual_mse (linear-model signal-to-noise)
         pred = train_mat.mean(axis=1, keepdims=True) + slopes[:, None] * hm_c[None, :]
         mse_i = np.mean((train_mat - pred) ** 2, axis=1) + 1e-4
         score = np.where(slopes > 0, (slopes ** 2) / mse_i, -1e9)
@@ -449,10 +449,10 @@ def mantel_and_partial(D_gen: np.ndarray, D_phen: np.ndarray, Z_mats: list[np.nd
 
 
 # ---------------------------------------------------------------------------
-# 1. Variance Decompositions (incl. B. cinerea Blocked Refit) & P. sojae 34-Pair Binomial/Beta-Binomial Audit
+# 1. Variance Partitioning and P. sojae Repeated-Record Analysis
 # ---------------------------------------------------------------------------
 def run_variance_and_repeatability() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    print("[1/6] Variance decompositions (exact weighted + B. cinerea blocked refit) & P. sojae binomial/ICC audit...", flush=True)
+    print("[1/6] Running variance partitioning and P. sojae repeatability analysis...", flush=True)
     var_rows = []
 
  # P. sojae
@@ -465,15 +465,15 @@ def run_variance_and_repeatability() -> tuple[pd.DataFrame, pd.DataFrame, pd.Dat
     var_rows.append({"pathosystem": "P. sojae", "subset": "15 Rps differentials (raw % mortality)", "level": "cell_mean_2way", "n_isolates": len(pisos), "n_hosts": len(rps_hosts), "n_obs": p_pct.size, **variance_decomp_2way(p_pct), "block_pct": np.nan, "leaf_resid_pct": np.nan, "f_ih_over_leaf": np.nan, "leaf_to_ih_var_ratio": np.nan})
     var_rows.append({"pathosystem": "P. sojae", "subset": "15 Rps differentials (70% binary call)", "level": "cell_mean_2way", "n_isolates": len(pisos), "n_hosts": len(rps_hosts), "n_obs": p_bin.size, **variance_decomp_2way(p_bin), "block_pct": np.nan, "leaf_resid_pct": np.nan, "f_ih_over_leaf": np.nan, "leaf_to_ih_var_ratio": np.nan})
 
- # P. sojae 34 replicated isolate pairs: exact Binomial flip expectation, Beta-Binomial MLE overdispersion, & Host-adjusted ICC
+    # P. sojae 34 repeated isolate pairs: binomial flip expectation, Beta-Binomial MLE, and host-adjusted ICC
     rep34 = pd.read_csv(PROC / "psojae_replicates_34pairs.csv")
     r_rps = rep34[~rep34["host_id"].str.startswith("D1_")].copy()
     r_rps["abs_diff"] = (r_rps["pct_run1"] - r_rps["pct_run2"]).abs()
     r_rps["flip70"] = (r_rps["bin70_run1"] != r_rps["bin70_run2"]).astype(int)
     r_rps["p_pool"] = (r_rps["k_run1"] + r_rps["k_run2"]) / (r_rps["n_run1"] + r_rps["n_run2"])
 
- # Exact theoretical binomial flip probability per paired cell given pooled p_hat and exact (n1, n2):
- # P(flip) = P(Bin(n1, p)>=0.7*n1)*P(Bin(n2, p)<0.7*n2) + P(Bin(n1, p)<0.7*n1)*P(Bin(n2, p)>=0.7*n2)
+    # Binomial flip probability per paired cell given pooled p_hat and observed (n1, n2):
+    # P(flip) = P(Bin(n1, p)>=0.7*n1)*P(Bin(n2, p)<0.7*n2) + P(Bin(n1, p)<0.7*n1)*P(Bin(n2, p)>=0.7*n2)
     exp_flips = []
     for row in r_rps.itertuples(index=False):
         p = float(row.p_pool)
@@ -510,7 +510,7 @@ def run_variance_and_repeatability() -> tuple[pd.DataFrame, pd.DataFrame, pd.Dat
     opt = minimize_scalar(neg_ll_bb, bounds=(np.log(0.2), np.log(1e4)), method="bounded")
     M_hat = float(np.exp(opt.x))
     rho_bb = 1.0 / (M_hat + 1.0)  # intra-run correlation / overdispersion (0 = pure binomial)
- # Exact likelihood ratio vs pure binomial (M -> inf; includes log C(n, k) in both)
+    # Likelihood ratio vs pure binomial (includes log C(n, k) in both)
     ll_bb = -float(opt.fun)
     ll_bin = float(np.sum(binom.logpmf(k1v, n1v, p_clip) + binom.logpmf(k2v, n2v, p_clip)))
     lrt_stat = max(2.0 * (ll_bb - ll_bin), 0.0)
@@ -529,7 +529,7 @@ def run_variance_and_repeatability() -> tuple[pd.DataFrame, pd.DataFrame, pd.Dat
     y2_adj = (r_rps["pct_run2"] - host_m).values
     raw_r = float(pearsonr(r_rps["pct_run1"], r_rps["pct_run2"]).statistic)
     host_adj_r = float(pearsonr(y1_adj, y2_adj).statistic)
- # Exact one-way ANOVA ICC(1,1) on host-adjusted paired runs: MSB = 2*var(pair_mean), MSW = mean((y1-y2)^2)/2
+    # One-way ANOVA ICC(1,1) on host-adjusted paired runs: MSB = 2*var(pair_mean), MSW = mean((y1-y2)^2)/2
     pair_m = 0.5 * (y1_adj + y2_adj)
     msb = 2.0 * float(np.var(pair_m, ddof=1))
     msw = 0.5 * float(np.mean((y1_adj - y2_adj) ** 2))
@@ -595,7 +595,7 @@ def run_variance_and_repeatability() -> tuple[pd.DataFrame, pd.DataFrame, pd.Dat
         var4 = variance_decomp_4way_exact(zrep, rcol)
         var_rows.append({"pathosystem": "Z. tritici", "subset": label, "level": "raw_replicate_4way", "n_isolates": var4["n_isolates"], "n_hosts": var4["n_hosts"], "n_obs": var4["n_replicates"], "host_pct": var4["host_pct"], "isolate_pct": var4["isolate_pct"], "ih_pct": var4["ih_pct"], "ih_to_h": round(var4["ih_pct"] / max(var4["host_pct"], 1e-9), 3), "block_pct": 0.0, "leaf_resid_pct": var4["leaf_resid_pct"], "f_ih_over_leaf": var4["f_ih_over_leaf"], "leaf_to_ih_var_ratio": var4["leaf_to_ih_var_ratio"]})
 
- # Export Z. tritici 12-cultivar profile summary directly (required for clean-folder reproduction of Fig. 5C)
+    # Export Z. tritici 12-cultivar mean necrosis and reproduction profiles
     zcult = (
         zcell.groupby("host_id", as_index=False)
         .agg(
@@ -619,8 +619,8 @@ def run_variance_and_repeatability() -> tuple[pd.DataFrame, pd.DataFrame, pd.Dat
     brep["ind_plant1"] = brep["host_id"].astype(str) + "-" + brep["exp"].astype(str) + "-" + brep["ind_plant"].astype(str)
     crop_sp = sorted([s for s in bls["crop_species"].unique() if s != "Athaliana"])
 
- # Compute exact empirical cell-level within-cell mean-SD power-law scaling (log SD ~ alpha * log mean) per crop
- # across all 7 crop species (cells with >= 3 leaves, mean > 0.01, SD > 0.001) and export to botrytis_noise_scaling.csv
+    # Empirical cell-level within-cell mean-SD power-law scaling (log SD ~ alpha * log mean) per crop
+    # across all 7 crop species (cells with >= 3 leaves, mean > 0.01, SD > 0.001) -> botrytis_noise_scaling.csv
     noise_rows = []
     for sp in crop_sp:
         g_sp = brep[brep["crop_species"] == sp]
@@ -684,7 +684,7 @@ def run_variance_and_repeatability() -> tuple[pd.DataFrame, pd.DataFrame, pd.Dat
 
     df_var = pd.DataFrame(var_rows)
     df_var.to_csv(RES / "variance_decomposition.csv", index=False)
-    print(f"  B. cinerea blocked refit 7-crop mean: F_IH={df_var.iloc[-1]['f_ih_over_leaf']}, block%={df_var.iloc[-1]['block_pct']}%, leaf_resid%={df_var.iloc[-1]['leaf_resid_pct']}%, median ratio={df_var.iloc[-1]['leaf_to_ih_var_ratio']} (n_pos={len(pos_b)}/7)")
+    print(f"  B. cinerea blocked 7-crop mean: F_IH={df_var.iloc[-1]['f_ih_over_leaf']}, block%={df_var.iloc[-1]['block_pct']}%, leaf_resid%={df_var.iloc[-1]['leaf_resid_pct']}%, median ratio={df_var.iloc[-1]['leaf_to_ih_var_ratio']} (n_pos={len(pos_b)}/7)")
     print(f"  P. sojae 34 pairs: obs flip={rep_audit['obs_flip70_overall_pct'].iloc[0]}% vs exp binom={rep_audit['exp_binom_flip70_overall_pct'].iloc[0]}%; 40-90% obs={rep_audit['obs_flip70_40_90_pooled_pct'].iloc[0]}% vs exp={rep_audit['exp_binom_flip70_40_90_pooled_pct'].iloc[0]}%; BB rho={rho_bb:.4f}; host-adj ICC={icc_host_adj:.3f}")
     return df_var, rep_audit, big_disc
 
@@ -736,7 +736,7 @@ def run_unified_benchmarks(rng: np.random.Generator) -> dict[str, pd.DataFrame]:
     p_first = pfirst.pivot(index="isolate_id", columns="host_id", values="pct_susc").loc[pisos, rps_hosts].values
     p_logit = logit_bounded(p_pct, eps=0.025)
 
- # Deciles with exact fold-matched min-max bounds for out-of-state rho and bootstrap bands for relative host SD
+    # Deciles with held-out-state min-max bounds for out-of-state rho and bootstrap bands for relative host SD
     p_base_sd = float(np.std(p_pct.mean(axis=0), ddof=1))
     p_qb = pd.qcut(p_pct.mean(axis=1), 10, labels=False, duplicates="drop")
     for b in sorted(np.unique(p_qb)):
@@ -762,7 +762,7 @@ def run_unified_benchmarks(rng: np.random.Generator) -> dict[str, pd.DataFrame]:
         tr = np.where(pstates != st)[0]
         p_crn[st] = build_shared_crn_bank(rng, tr, M_GRID, n_mc_p, len(rps_hosts))
 
- # Evaluate P. sojae across BOTH scales (Raw_Pct & Logit_Latent) & k in {1, 2, 3}
+    # Evaluate P. sojae across raw and logit scales for k in {1, 2, 3}
     for st in p_unique_st:
         te = np.where(pstates == st)[0]
         tr = np.where(pstates != st)[0]
@@ -770,7 +770,7 @@ def run_unified_benchmarks(rng: np.random.Generator) -> dict[str, pd.DataFrame]:
         truth_bin = p_bin[te].mean(axis=0)
         truth_logit = p_logit[te].mean(axis=0)
 
- # Virulence pools strictly inside training states (both raw and logit scale)
+        # Virulence pools computed inside training states (raw and logit scales)
         v_raw = p_pct[tr].mean(axis=1)
         q25, q75 = np.percentile(v_raw, [25, 75])
         pool_q1, pool_mid, pool_q4 = tr[v_raw <= q25], tr[(v_raw > q25) & (v_raw < q75)], tr[v_raw >= q75]
@@ -789,7 +789,7 @@ def run_unified_benchmarks(rng: np.random.Generator) -> dict[str, pd.DataFrame]:
             "LQ4_High": build_shared_crn_bank(rng, lpool_q4, M_VIR, n_mc_p, len(rps_hosts)),
         }
 
- # Pre-compute MultiState_Strat CRN panels & strict equal-m SingleField pools (len >= m ONLY)
+        # Pre-compute multi-state stratified panels and equal-m single-field pools (fields with >= m isolates)
         tr_st = pstates[tr]
         tr_loc = plocs[tr]
         st_list = sorted(np.unique(tr_st).tolist())
@@ -842,7 +842,7 @@ def run_unified_benchmarks(rng: np.random.Generator) -> dict[str, pd.DataFrame]:
                             "norm_regret": np.nan, "rho": round(float(np.mean(rhos)), 4), "severe_miss": np.nan,
                         })
 
- # 2) Strict Equal-m Spatial comparison (SingleField ONLY when n_field >= m and >= 3 eligible fields)
+            # 2) Equal-m spatial comparison (single-field when n_field >= m and >= 3 eligible fields)
             if m != 999:
                 elig_locs = loc_counts[loc_counts >= m].index.tolist()
  # Multi-state stratified draws
@@ -902,7 +902,7 @@ def run_unified_benchmarks(rng: np.random.Generator) -> dict[str, pd.DataFrame]:
                             rs.append(ev["regret"]); nrs.append(ev["norm_regret"]); rhs.append(ev["rho"]); sms.append(ev["severe_miss"])
                         fold_rows.append({"pathosystem": "P. sojae", "trait": "pct_susc", "scale": "raw", "split": "LOSO_3states", "fold": st, "m": m, "k": k_val, "strategy": sname, "regret": round(float(np.mean(rs)), 4), "norm_regret": round(float(np.mean(nrs)), 4), "rho": round(float(np.mean(rhs)), 4), "severe_miss": round(float(np.mean(sms)), 4)})
 
- # Variance-stabilized logit scale (both training scores and target truth on logit scale)
+                    # Regularized logit scale (both training scores and target truth on logit scale)
                     if k_val == 2:
                         idx_lext = tr[np.argsort(v_log)[-m:]]
                         for sname, s_panels, s_jits in [
@@ -982,7 +982,7 @@ def run_unified_benchmarks(rng: np.random.Generator) -> dict[str, pd.DataFrame]:
     chk_idx = zhosts.index("4391_L")
     cand_idx = [i for i in range(len(zhosts)) if i != chk_idx]
 
- # Deciles with exact held-out-region min-max bands for out_of_pop_rho (SAME statistic as line) & bootstrap SD bands
+    # Deciles with held-out-region min-max bands for out_of_pop_rho and bootstrap SD bands
     for tname, mat, is_pct in [("PLACL", z_placl, True), ("log1p_Pycnidia", z_lpyc, False)]:
         base_sd = float(np.std(mat.mean(axis=0), ddof=1))
         qb = pd.qcut(mat.mean(axis=1), 10, labels=False, duplicates="drop")
@@ -1002,7 +1002,7 @@ def run_unified_benchmarks(rng: np.random.Generator) -> dict[str, pd.DataFrame]:
             })
 
     n_mc_z = int(CFG["n_mc_zymo"])
- # Run BOTH LORO_4regions (PRIMARY — joint Oregon holdout) and LOPO_5pops (sensitivity)
+    # Evaluate primary 4-region joint-Oregon LORO and 5-population LOPO sensitivity
     for split_name, grp_arr in [("LORO_4regions", zregs), ("LOPO_5pops", zpops)]:
         u_grps = sorted(np.unique(grp_arr).tolist())
  # Shared CRN bank per fold
@@ -1108,7 +1108,7 @@ def run_unified_benchmarks(rng: np.random.Generator) -> dict[str, pd.DataFrame]:
  # Random CRN
                         r_ev = [eval_selection(mat[panels[d]].mean(axis=0), truth_v, 2, jits[d]) for d in range(n_mc_z)]
                         spatial_rows.append({"pathosystem": "Z. tritici", "trait": tname, "split": split_name, "fold": g, "m": m, "realized_m": m, "n_elig_fields": len(p_list), "strategy": "Random", "regret": round(float(np.mean([e["regret"] for e in r_ev])), 4), "norm_regret": round(float(np.mean([e["norm_regret"] for e in r_ev])), 4), "rho": round(float(np.mean([e["rho"] for e in r_ev])), 4), "severe_miss": round(float(np.mean([e["severe_miss"] for e in r_ev])), 4)})
- # SinglePop (all populations have >= 26 isolates >= 20, so exact realized_m == m)
+                        # SinglePop (all populations have >= 26 isolates, so realized_m == m)
                         sp_ev, mp_ev = [], []
                         for d in range(n_mc_z):
                             sp_p = p_list[int(rng.integers(0, len(p_list)))]
@@ -1126,9 +1126,9 @@ def run_unified_benchmarks(rng: np.random.Generator) -> dict[str, pd.DataFrame]:
                         spatial_rows.append({"pathosystem": "Z. tritici", "trait": tname, "split": split_name, "fold": g, "m": m, "realized_m": m, "n_elig_fields": len(p_list), "strategy": "SinglePop_ExactM", "regret": round(float(np.mean([e["regret"] for e in sp_ev])), 4), "norm_regret": round(float(np.mean([e["norm_regret"] for e in sp_ev])), 4), "rho": round(float(np.mean([e["rho"] for e in sp_ev])), 4), "severe_miss": round(float(np.mean([e["severe_miss"] for e in sp_ev])), 4)})
                         spatial_rows.append({"pathosystem": "Z. tritici", "trait": tname, "split": split_name, "fold": g, "m": m, "realized_m": m, "n_elig_fields": len(p_list), "strategy": "MultiPop_Strat", "regret": round(float(np.mean([e["regret"] for e in mp_ev])), 4), "norm_regret": round(float(np.mean([e["norm_regret"] for e in mp_ev])), 4), "rho": round(float(np.mean([e["rho"] for e in mp_ev])), 4), "severe_miss": round(float(np.mean([e["severe_miss"] for e in mp_ev])), 4)})
 
- # =========================================================================
- # C. BOTRYTIS CINEREA (7 crop species, Raw + Log Scale, Strict Ancestry-Letter Holdout)
- # =========================================================================
+    # =========================================================================
+    # C. BOTRYTIS CINEREA (7 crop species, Raw + Log Scale, Group-Letter Exclusion)
+    # =========================================================================
     bls = pd.read_csv(PROC / "botrytis_lsmeans_long.csv")
     biso = pd.read_csv(PROC / "botrytis_isolates.csv")
     gmap = biso.set_index("isolate_id")["genetic_group_clean"].fillna("Unassigned").to_dict()
@@ -1164,7 +1164,7 @@ def run_unified_benchmarks(rng: np.random.Generator) -> dict[str, pd.DataFrame]:
             "rho_lo": round(float(grp["out_of_pop_rho"].min()), 4), "rho_hi": round(float(grp["out_of_pop_rho"].max()), 4),
         })
 
- # Per-crop fold-level evaluation across BOTH Raw & Log scales, Strict Ancestry-Letter Holdout (A/B/C/D) & Unseen 50/50
+    # Per-crop fold-level evaluation across raw and log scales, group-letter exclusion (A/B/C/D), and 50/50 splits
     n_mc_b50 = int(CFG["n_mc_botrytis_5050"])
     n_mc_bg = int(CFG["n_mc_botrytis_group"])
     for sp in crop_sp:
@@ -1176,7 +1176,7 @@ def run_unified_benchmarks(rng: np.random.Generator) -> dict[str, pd.DataFrame]:
         other_log = bls[(bls["crop_species"] != sp) & (bls["crop_species"] != "Athaliana")].assign(ly=lambda d: log_positive(d["lesion_lsmean"].values, 0.05)).groupby("isolate_id")["ly"].mean().reindex(isos).values
         groups = np.array([gmap.get(i, "Unassigned") for i in isos])
 
- # Split mode 1: Strict Ancestry-Letter Exclusion (hold out ALL isolates carrying letter A, B, C, or D -> ZERO shared ancestry letter)
+        # Split mode 1: Group-letter exclusion (hold out all isolates carrying letter A, B, C, or D)
         anc_splits = []
         for letter in ["A", "B", "C", "D"]:
             te = np.where([letter in str(g) and g != "Unassigned" for g in groups])[0]
@@ -1194,7 +1194,7 @@ def run_unified_benchmarks(rng: np.random.Generator) -> dict[str, pd.DataFrame]:
             ("lesion_lsmean", "raw", mat_raw, other_raw),
             ("log_lesion", "transformed", mat_log, other_log),
         ]:
- # A) Strict Ancestry-Letter Exclusion (fold = crop_species, averaged over the 4 strict ancestry splits)
+            # A) Group-letter exclusion (fold = crop_species, averaged over the 4 exclusion splits)
             for m in M_VIR:
                 acc_s = {s: [] for s in ["Random", "Random_ModelRank", "Q1_Low", "Q2Q3_Mid", "Q4_High", "ExtremeTopM"]}
                 for letter, tr, te in anc_splits:
@@ -1253,10 +1253,10 @@ def run_unified_benchmarks(rng: np.random.Generator) -> dict[str, pd.DataFrame]:
 
 
 # ---------------------------------------------------------------------------
-# 3. Genomic Covering (incl. P. sojae TRUE LOSO SSRs + B. cinerea Strict Ancestry-Out + Partial Mantel)
+# 3. Genomic Covering (P. sojae LOSO SSRs, B. cinerea Group Exclusion, Partial Mantel)
 # ---------------------------------------------------------------------------
 def run_genomics(rng: np.random.Generator) -> tuple[pd.DataFrame, pd.DataFrame]:
-    print("[3/6] Running Genomic Covering (P. sojae LOSO + 50/50, B. cinerea 50/50 + LeaveGroup + StrictAncestry) & Partial Mantel...", flush=True)
+    print("[3/6] Running genomic selection (P. sojae LOSO + 50/50, B. cinerea 50/50 + LeaveGroup + group exclusion) and Partial Mantel...", flush=True)
     gen_rows = []
     mantel_rows = []
     n_perm = int(CFG["n_mantel_perm"])
@@ -1502,7 +1502,7 @@ def run_two_way_holdout_infoopt(rng: np.random.Generator) -> pd.DataFrame:
                     "norm_regret": round(float(np.mean(acc_nr[sn])), 4), "rho": round(float(np.mean(acc_rh[sn])), 4),
                 })
 
- # 3) B. cinerea (Cross-Crop: 6 reference crops [72 ref hosts] -> 1 completely unseen target crop [12 eval hosts] x Strict Ancestry Holdout & 50/50)
+    # 3) B. cinerea cross-crop holdout (6 reference crops -> 1 unseen target crop)
     bls = pd.read_csv(PROC / "botrytis_lsmeans_long.csv")
     biso = pd.read_csv(PROC / "botrytis_isolates.csv")
     gmap = biso.set_index("isolate_id")["genetic_group_clean"].fillna("Unassigned").to_dict()
@@ -1531,7 +1531,7 @@ def run_two_way_holdout_infoopt(rng: np.random.Generator) -> pd.DataFrame:
                     truth = mat_eval[te].mean(axis=0)
                     vp = ref_mean_vir[tr]
                     q25, q75 = np.percentile(vp, [25, 75])
- # Cross-crop InfoOpt: mean standardized Fisher signal-to-noise across the 6 reference crops ONLY
+                    # Cross-crop InfoOpt: mean standardized Fisher signal-to-noise across the 6 reference crops
                     snr_stack = []
                     for rm in ref_mats_list:
                         sub_r = rm[tr]
@@ -1568,13 +1568,13 @@ def run_two_way_holdout_infoopt(rng: np.random.Generator) -> pd.DataFrame:
 
 
 def run_fixed_budget(rng: np.random.Generator) -> pd.DataFrame:
-    print("[4b/6] Running 100% replacement-free fixed-budget allocation (raw & block-adjusted)...", flush=True)
+    print("[4b/6] Running replacement-free fixed-budget allocation (raw and flat-adjusted)...", flush=True)
     rows = []
 
- # A) Z. tritici (4-Region Joint-Oregon LORO):
- # - All 12 cultivars: 138/145 isolates have >= 2 leaves on ALL 12 (1011_L has max 2 leaves) -> B=6 (3x2 vs 6x1) & B=12 (6x2 vs 12x1)
- # - 8 high-replication cultivars (ArinaLr34, Chinese_Spring, Drifter, Gene, Greina, Runal, Titlis, Toronit):
- # 142/145 isolates have >= 4 leaves on ALL 8 -> B=8 (2x4, 4x2, 8x1) & B=12 (3x4, 4x3, 6x2, 12x1), 100% replacement-free
+    # A) Z. tritici (4-Region Joint-Oregon LORO):
+    # - All 12 cultivars: 138/145 isolates have >= 2 leaves on all 12 -> B=6 (3x2, 6x1) and B=12 (6x2, 12x1)
+    # - 8 high-replication cultivars (ArinaLr34, Chinese_Spring, Drifter, Gene, Greina, Runal, Titlis, Toronit):
+    #   142/145 isolates have >= 4 leaves on all 8 -> B=8 (2x4, 4x2, 8x1) and B=12 (3x4, 4x3, 6x2, 12x1)
     zrep = pd.read_csv(PROC / "zymo_replicates.csv")
     zcell = pd.read_csv(PROC / "zymo_cell_means.csv")
     ziso = pd.read_csv(PROC / "zymo_isolates.csv").sort_values("isolate_id").reset_index(drop=True)
@@ -1623,8 +1623,8 @@ def run_fixed_budget(rng: np.random.Generator) -> pd.DataFrame:
                         fold_regs.append(float(np.mean(f_r))); fold_nregs.append(float(np.mean(f_nr))); fold_rhos.append(float(np.mean(f_rh)))
                     rows.append({"pathosystem": "Z. tritici", "subset": hset_lbl, "trait": tname, "budget_B": B, "m_isolates": m, "r_leaves": r_l, "design": f"{m}x{r_l}", "regret": round(float(np.mean(fold_regs)), 4), "norm_regret": round(float(np.mean(fold_nregs)), 4), "rho": round(float(np.mean(fold_rhos)), 4), "fold_min": round(float(np.min(fold_nregs)), 4), "fold_max": round(float(np.max(fold_nregs)), 4)})
 
- # B) B. cinerea: 100% replacement-free across ALL 7 crops on isolates with >=3 leaves on all 12 hosts (65-97 isolates/crop)
- # -> B=6 (2x3, 3x2, 6x1) and B=12 (4x3, 6x2, 12x1) for BOTH raw leaves and Exp/Flat block-adjusted leaves
+    # B) B. cinerea: replacement-free across all 7 crops on isolates with >= 3 leaves on all 12 hosts (65-97 isolates/crop)
+    # -> B=6 (2x3, 3x2, 6x1) and B=12 (4x3, 6x2, 12x1) for raw leaves and flat-adjusted leaves
     brep = pd.read_csv(PROC / "botrytis_replicates_7sp.csv").dropna(subset=["lesion_cm2"]).copy()
     brep["flat_full"] = brep["exp"].astype(str) + "-" + brep["rep"].astype(str) + "-" + brep["flat"].astype(str)
     brep["lesion_blk_adj"] = brep["lesion_cm2"] - brep.groupby(["crop_species", "flat_full"])["lesion_cm2"].transform("mean") + brep.groupby("crop_species")["lesion_cm2"].transform("mean")
@@ -1699,7 +1699,7 @@ def build_summary_comparisons(df_fold: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_table4_fold_inference(res_core: dict[str, pd.DataFrame], df_gen: pd.DataFrame) -> pd.DataFrame:
-    """Compute exact fold-level win counts and sign-flip P-values for every Table 4 / cross-endpoint comparison."""
+    """Compute fold-level win counts and exact two-sided sign-flip P-values for operational intervention comparisons."""
     rows = []
  # 1) P. sojae 2 x 2 scoring vs Binary_70 across 3 states
     th = res_core["thresh_2x2"]
@@ -1813,7 +1813,7 @@ def main() -> None:
     df_gen, df_man = run_genomics(rng)
     df_2w = run_two_way_holdout_infoopt(rng)
     df_bud = run_fixed_budget(rng)
-    print("[5/6] Aggregating fold-level comparisons, Table 4 inference & InfoOpt sensitivity...", flush=True)
+    print("[5/6] Aggregating fold-level comparisons, operational summary inference, and InfoOpt sensitivity...", flush=True)
     df_sum = build_summary_comparisons(res_core["fold_strat"])
     df_t4 = build_table4_fold_inference(res_core, df_gen)
     df_isens = run_infoopt_tuning_sensitivity(rng)
@@ -1835,7 +1835,7 @@ def main() -> None:
     th_p = th[(th["subset"] == "All15_Rps") & (th["m"].isin(["3", "5", "10", "20"])) & (th["scoring"].isin(["Raw_pct", "Binary_70", "Binary_Sheet", "Logit_Model"]))].groupby(["truth_def", "m_num", "scoring"])[["regret", "rho", "severe_miss"]].mean().round(3)
     print(th_p.to_string())
 
-    print("\n3) P. sojae Split-Host Zero-Leakage Proxy (7 vs 8 Rps, 50 splits):")
+    print("\n3) P. sojae Split-Host Virulence Proxy (7 vs 8 Rps, 50 splits):")
     print(res_core["split_host"].to_string(index=False))
 
     print("\n4) P. sojae Equal-m SingleField (mean over 3 states):")

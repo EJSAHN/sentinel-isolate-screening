@@ -1,6 +1,6 @@
-# Main Tables (Generated Directly From Verified Pipeline Outputs)
+# Main Tables
 
-## Table 2. Pathosystem Scope and Sum-of-Squares Partitioning Across Three CC0-1.0 Crop Pathosystems
+## Table 2. Pathosystem Scope and Sum-of-Squares Partitioning Across Three Crop Pathosystems
 
 | Pathosystem & Trait | Scope (Isolates × Hosts) | Cell-Mean Host (%) | Cell-Mean Isolate (%) | Cell-Mean $I \times H$ (%) | $I \times H / H$ | Block SS Share (%) | Within-Cell Residual (%) | $\sigma^2_{\mathrm{err}} / \sigma^2_{I\times H}$ |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|

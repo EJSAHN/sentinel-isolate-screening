@@ -127,13 +127,13 @@ def harmonize_psojae() -> dict:
         gene_name = str(bin_col).replace(f"({dc})", "").strip()
         diff_specs.append((dc, bin_col, gene_name))
 
-    # Audit duplicates & missing rows in binary data sheet
+    # Summarize duplicate and missing rows in binary pathotype sheet
     df_bin["isolate_raw"] = df_bin["Isolate ID"].astype(str).str.strip()
     df_bin["state"] = df_bin["State"].astype(str).str.strip()
     df_bin["county"] = df_bin["County"].astype(str).str.strip()
     df_bin["location_id"] = df_bin["Location ID"].astype(str).str.strip()
 
-    # Detailed reconciliation of raw rows (including 34 repeated isolate IDs & 14 IL binary-only rows)
+    # Tabulate repeated isolate IDs and Illinois binary-only rows
     dup_iso_rows = int(df_bin.duplicated(subset=["isolate_raw"]).sum())
     dup_ids = set(df_bin.loc[df_bin["isolate_raw"].duplicated(keep=False), "isolate_raw"].unique())
 
@@ -164,7 +164,7 @@ def harmonize_psojae() -> dict:
                     })
     pd.DataFrame(rep_pair_rows).to_csv(PROC_DIR / "psojae_replicates_34pairs.csv", index=False)
 
-    # Audit raw sheet binary vs k/n >= 70% mismatches across all 515 raw rows
+    # Compare workbook binary calls against k/n >= 70% across all 515 rows
     raw_mis_dup = 0
     raw_mis_65_70 = 0
     raw_mis_other = 0
@@ -187,7 +187,7 @@ def harmonize_psojae() -> dict:
                         else:
                             raw_mis_other += 1
 
-    # Export IL binary-only isolates transparently (14 rows lacking raw k/n counts)
+    # Export Illinois binary-only isolates (14 rows lacking raw k/n counts)
     il_rows = []
     for _, r in df_bin[df_bin["state"] == "IL"].iterrows():
         for dc, bcol, gene in diff_specs:
@@ -205,8 +205,8 @@ def harmonize_psojae() -> dict:
             })
     pd.DataFrame(il_rows).to_csv(PROC_DIR / "psojae_il_binary_only.csv", index=False)
 
-    # Build BOTH exact binomial pooled consensus (sum k / sum n for 34 replicated isolates; PRIMARY)
-    # and first-run-only deduplication (SENSITIVITY)
+    # Build pooled seedling-count consensus (sum k / sum n for repeated records)
+    # alongside first-record-only deduplication for sensitivity checks
     long_rows = []
     first_run_rows = []
     parse_issues = 0
@@ -299,14 +299,14 @@ def harmonize_psojae() -> dict:
             rps_susceptible_check_pct=("pct_susc", lambda s: float(s.iloc[0])),
         )
     )
-    # Exact susceptible check D1 (Williams, rps) value per isolate
+    # Susceptible check D1 (Williams, rps) mortality per isolate
     d1_map = long_complete[long_complete["line_code"] == "D1"].set_index("isolate_id")["pct_susc"].to_dict()
     iso_meta["d1_check_pct"] = iso_meta["isolate_id"].map(d1_map)
     iso_meta["norm_id"] = iso_meta["isolate_id"].apply(norm_psojae_id)
 
     gt_dedup = df_gt.drop_duplicates(subset=["norm_id"], keep="first").set_index("norm_id")
     matched_norms = sorted(set(iso_meta["norm_id"]).intersection(set(gt_dedup.index)))
-    # Exact two-sheet reconciliation summary (binary data sheet vs perc.susc data sheet)
+    # Two-sheet overlap summary (binary data sheet vs perc.susc data sheet)
     df_pct_sheet = pd.read_excel(xl_path, sheet_name="perc.susc data sheet")
     pct_id_col = [c for c in df_pct_sheet.columns if "iso" in str(c).lower()][0]
     ids_bin_set = set(df_bin["Isolate ID"].dropna().astype(str).str.strip())

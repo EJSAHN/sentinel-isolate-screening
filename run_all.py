@@ -24,7 +24,7 @@ SCRIPTS = [
 def main() -> None:
     for script in SCRIPTS:
         print(f"\n>>> Running {script.relative_to(ROOT)} ...", flush=True)
-        res = subprocess.run([sys.executable, str(script)], cwd=str(ROOT))
+        res = subprocess.run([sys.executable, "-B", str(script)], cwd=str(ROOT))
         if res.returncode != 0:
             raise SystemExit(f"Stopped: {script.name} exited with status {res.returncode}")
     print("\n>>> Pipeline completed successfully.")
